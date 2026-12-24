@@ -911,6 +911,8 @@ pub(crate) async fn run_capture_checked(bin: &std::path::Path, args: &[&str], ti
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
     shellenv::apply(&mut cmd);
     let label = if args.is_empty() {
         bin.display().to_string()
@@ -972,7 +974,43 @@ pub async fn list_models_with_options(cfg: &Config, id: &str, force: bool) -> Re
     res
 }
 
+/// Parse tab-separated `model_id\tDisplay Name` lines emitted by `agy models`.
+fn parse_antigravity_models(raw: &str) -> Vec<Value> {
+    raw.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .filter_map(|line| {
+            let (id, name) = match line.split_once('\t') {
+                Some((id, name)) => (id.trim(), name.trim()),
+                None => (line, line),
+            };
+            if id.is_empty() || id.contains(char::is_whitespace) {
+                return None;
+            }
+            let name = if name.is_empty() { id } else { name };
+            Some(json!({"id": id, "name": name}))
+        })
+        .take(300)
+        .collect()
+}
+
 async fn probe_models_live(bin: PathBuf, d: AgentDef) -> Result<Vec<Value>> {
+    if d.id == "antigravity" {
+        match run_models_cli_with_retry(&bin, &["models"]).await {
+            Ok(out) => {
+                let models = parse_antigravity_models(&out);
+                if !models.is_empty() {
+                    return Ok(models);
+                }
+            }
+            Err(err) => {
+                crate::daemon_log::warn(
+                    "agents",
+                    format!("antigravity `models` subcommand failed, falling back to ACP probe: {err:#}"),
+                );
+            }
+        }
+    }
     match d.protocol {
         Protocol::Claude => Ok(claude::list_models(&bin).await),
         Protocol::Codex => codex::list_models(&bin).await,
@@ -1823,5 +1861,22 @@ mod tests {
             .await
             .unwrap_err();
         assert!(timed.to_string().contains("timed out"), "unexpected timeout err: {timed}");
+    }
+
+    #[test]
+    fn parse_antigravity_models_parses_tsv_and_skips_noise() {
+        let raw = "\n\
+gemini-4-hydrogen\tGemini 4 Hydrogen\n\
+gemini-4-neon\tGemini 4 Neon\n\
+\n\
+not a model line\n\
+bare-model-id\n\
+empty-name\t   \n";
+        let models = parse_antigravity_models(raw);
+        assert_eq!(models.len(), 4);
+        assert_eq!(models[0], json!({"id": "gemini-4-hydrogen", "name": "Gemini 4 Hydrogen"}));
+        assert_eq!(models[1], json!({"id": "gemini-4-neon", "name": "Gemini 4 Neon"}));
+        assert_eq!(models[2], json!({"id": "bare-model-id", "name": "bare-model-id"}));
+        assert_eq!(models[3], json!({"id": "empty-name", "name": "empty-name"}));
     }
 }
