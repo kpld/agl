@@ -1037,6 +1037,31 @@ async fn probe_models_live(bin: PathBuf, d: AgentDef) -> Result<Vec<Value>> {
             }
         }
     }
+    if d.id == "grok" {
+        match run_models_cli_with_retry(&bin, &["models"]).await {
+            Ok(out) => {
+                let models: Vec<Value> = out
+                    .lines()
+                    .map(str::trim)
+                    .filter_map(|l| {
+                        let id = l.strip_prefix("* ").or_else(|| l.strip_prefix("- "))?;
+                        let id = id.split_whitespace().next()?;
+                        Some(json!({"id": id, "name": id}))
+                    })
+                    .take(300)
+                    .collect();
+                if !models.is_empty() {
+                    return Ok(models);
+                }
+            }
+            Err(err) => {
+                crate::daemon_log::warn(
+                    "agents",
+                    format!("grok `models` subcommand failed, falling back to ACP probe: {err:#}"),
+                );
+            }
+        }
+    }
     match d.protocol {
         Protocol::Claude => Ok(claude::list_models(&bin).await),
         Protocol::Codex => codex::list_models(&bin).await,
