@@ -910,6 +910,15 @@ pub(crate) async fn run_capture(bin: &std::path::Path, args: &[&str], timeout: D
 /// descriptive error on spawn failure, timeout or non-zero exit (including the
 /// stderr tail so callers can tell transient timeouts from auth failures).
 pub(crate) async fn run_capture_checked(bin: &std::path::Path, args: &[&str], timeout: Duration) -> Result<String> {
+    run_capture_checked_env(bin, args, &[], timeout).await
+}
+
+pub(crate) async fn run_capture_checked_env(
+    bin: &std::path::Path,
+    args: &[&str],
+    env: &[(String, String)],
+    timeout: Duration,
+) -> Result<String> {
     let mut cmd = tokio::process::Command::new(bin);
     cmd.args(args)
         .stdin(std::process::Stdio::null())
@@ -919,6 +928,9 @@ pub(crate) async fn run_capture_checked(bin: &std::path::Path, args: &[&str], ti
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
     shellenv::apply(&mut cmd);
+    for (k, v) in env {
+        cmd.env(k, shellenv::expand(v));
+    }
     let label = if args.is_empty() {
         bin.display().to_string()
     } else {
@@ -1001,7 +1013,7 @@ fn parse_antigravity_models(raw: &str) -> Vec<Value> {
 
 async fn probe_models_live(bin: PathBuf, d: AgentDef) -> Result<Vec<Value>> {
     if d.id == "antigravity" {
-        match run_models_cli_with_retry(&bin, &["models"]).await {
+        match run_models_cli_with_retry_env(&bin, &["models"], &d.env).await {
             Ok(out) => {
                 let models = parse_antigravity_models(&out);
                 if !models.is_empty() {
@@ -1017,7 +1029,7 @@ async fn probe_models_live(bin: PathBuf, d: AgentDef) -> Result<Vec<Value>> {
         }
     }
     if d.id == "opencode" {
-        match run_models_cli_with_retry(&bin, &["models"]).await {
+        match run_models_cli_with_retry_env(&bin, &["models"], &d.env).await {
             Ok(out) => {
                 let models: Vec<Value> = out
                     .lines()
@@ -1038,7 +1050,7 @@ async fn probe_models_live(bin: PathBuf, d: AgentDef) -> Result<Vec<Value>> {
         }
     }
     if d.id == "grok" {
-        match run_models_cli_with_retry(&bin, &["models"]).await {
+        match run_models_cli_with_retry_env(&bin, &["models"], &d.env).await {
             Ok(out) => {
                 let models: Vec<Value> = out
                     .lines()
@@ -1087,7 +1099,7 @@ async fn probe_models_live(bin: PathBuf, d: AgentDef) -> Result<Vec<Value>> {
             if args.is_empty() {
                 return Ok(vec![]);
             }
-            let out = run_models_cli_with_retry(&bin, args).await?;
+            let out = run_models_cli_with_retry_env(&bin, args, &d.env).await?;
             Ok(out.lines().map(str::trim).filter_map(parse).take(300).collect())
         }
     }
@@ -1095,16 +1107,16 @@ async fn probe_models_live(bin: PathBuf, d: AgentDef) -> Result<Vec<Value>> {
 
 /// Run a CLI's model-listing subcommand with a 30s timeout and one short retry
 /// on transient (non-auth) failures.
-async fn run_models_cli_with_retry(bin: &std::path::Path, args: &[&str]) -> Result<String> {
+async fn run_models_cli_with_retry_env(bin: &std::path::Path, args: &[&str], env: &[(String, String)]) -> Result<String> {
     let timeout = Duration::from_secs(30);
-    match run_capture_checked(bin, args, timeout).await {
+    match run_capture_checked_env(bin, args, env, timeout).await {
         Ok(out) => Ok(out),
         Err(first) => {
             if models_cache::is_auth_error(&first.to_string()) {
                 return Err(first);
             }
             tokio::time::sleep(Duration::from_millis(800)).await;
-            run_capture_checked(bin, args, timeout).await
+            run_capture_checked_env(bin, args, env, timeout).await
         }
     }
 }
