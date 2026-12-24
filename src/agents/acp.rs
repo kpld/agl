@@ -699,12 +699,12 @@ pub async fn list_models(bin: &Path, def: &super::AgentDef) -> Result<Vec<Value>
             }
         }
     });
-    let is_hermes = def.id == "hermes"
-        || def.commands.iter().any(|c| c.eq_ignore_ascii_case("hermes"))
-        || bin.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("hermes"));
+    let is_slow_gateway = matches!(def.id.as_str(), "hermes" | "openclaw")
+        || def.commands.iter().any(|c| c.eq_ignore_ascii_case("hermes") || c.eq_ignore_ascii_case("openclaw"))
+        || bin.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("hermes") || s.eq_ignore_ascii_case("openclaw"));
     let result = async {
-        // Hermes loads 50+ Python plugins and boots its gateway during ACP startup on Windows.
-        let t = Duration::from_secs(if is_hermes { 180 } else { 30 });
+        // Hermes and OpenClaw boot heavy gateways during ACP startup on Windows.
+        let t = Duration::from_secs(if is_slow_gateway { 180 } else { 30 });
         let init = peer
             .request("initialize", json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "agl", "version": crate::protocol::VERSION}}), t)
             .await?;
