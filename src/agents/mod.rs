@@ -333,6 +333,11 @@ fn probe_version_sync(bin: &Path, timeout: Duration) -> Result<String> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        cmd.creation_flags(0x0800_0000);
+    }
     shellenv::apply_std(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| anyhow::anyhow!("spawn failed: {e}"))?;
     let deadline = std::time::Instant::now() + timeout;
@@ -1011,6 +1016,27 @@ async fn probe_models_live(bin: PathBuf, d: AgentDef) -> Result<Vec<Value>> {
             }
         }
     }
+    if d.id == "opencode" {
+        match run_models_cli_with_retry(&bin, &["models"]).await {
+            Ok(out) => {
+                let models: Vec<Value> = out
+                    .lines()
+                    .map(str::trim)
+                    .filter_map(|l| (l.contains('/') && !l.contains(char::is_whitespace)).then(|| json!({"id": l, "name": l})))
+                    .take(300)
+                    .collect();
+                if !models.is_empty() {
+                    return Ok(models);
+                }
+            }
+            Err(err) => {
+                crate::daemon_log::warn(
+                    "agents",
+                    format!("opencode `models` subcommand failed, falling back to ACP probe: {err:#}"),
+                );
+            }
+        }
+    }
     match d.protocol {
         Protocol::Claude => Ok(claude::list_models(&bin).await),
         Protocol::Codex => codex::list_models(&bin).await,
@@ -1151,6 +1177,8 @@ pub(crate) fn base_command(bin: &std::path::Path, spec: &SpawnSpec) -> tokio::pr
         .kill_on_drop(true);
     #[cfg(unix)]
     cmd.process_group(0);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
     cmd
 }
 
@@ -1183,6 +1211,7 @@ pub(crate) async fn kill_tree(child: &mut tokio::process::Child) {
         {
             let _ = tokio::process::Command::new("taskkill")
                 .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .creation_flags(0x0800_0000)
                 .output()
                 .await;
         }
