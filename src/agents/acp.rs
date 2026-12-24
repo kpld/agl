@@ -703,8 +703,8 @@ pub async fn list_models(bin: &Path, def: &super::AgentDef) -> Result<Vec<Value>
         || def.commands.iter().any(|c| c.eq_ignore_ascii_case("hermes"))
         || bin.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("hermes"));
     let result = async {
-        // Hermes loads 50+ Python plugins during ACP startup on Windows.
-        let t = Duration::from_secs(if is_hermes { 90 } else { 30 });
+        // Hermes loads 50+ Python plugins and boots its gateway during ACP startup on Windows.
+        let t = Duration::from_secs(if is_hermes { 180 } else { 30 });
         let init = peer
             .request("initialize", json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "agl", "version": crate::protocol::VERSION}}), t)
             .await?;
